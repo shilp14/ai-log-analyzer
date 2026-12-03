@@ -1,0 +1,5 @@
+ollama:
+  base-url: http://127.0.0.1:11434
+  model: qwen2.5:3b
+  connect-timeout: 10s
+  read-timeout: 3m
