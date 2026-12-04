@@ -3,3 +3,37 @@ ollama:
   model: qwen2.5:3b
   connect-timeout: 10s
   read-timeout: 3m
+
+
+resilience4j:
+
+  retry:
+    instances:
+      ollama:
+        maxAttempts: 4
+        waitDuration: 1s
+        enableExponentialBackoff: true
+        exponentialBackoffMultiplier: 2
+        retryExceptions:
+          - com.ai.log.analyzer.exception.OllamaTransientException
+
+  circuitbreaker:
+    instances:
+      ollama:
+        slidingWindowType: COUNT_BASED
+        slidingWindowSize: 10
+        minimumNumberOfCalls: 5
+        failureRateThreshold: 50
+        waitDurationInOpenState: 30s
+        permittedNumberOfCallsInHalfOpenState: 2
+        recordExceptions:
+          - com.ai.log.analyzer.exception.OllamaTransientException
+
+  bulkhead:
+    instances:
+      ollama:
+        maxConcurrentCalls: 1
+        maxWaitDuration: 0
+
+
+

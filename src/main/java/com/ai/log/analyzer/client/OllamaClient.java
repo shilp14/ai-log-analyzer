@@ -2,6 +2,10 @@ package com.ai.log.analyzer.client;
 
 import com.ai.log.analyzer.config.OllamaProperties;
 import com.ai.log.analyzer.exception.OllamaException;
+import com.ai.log.analyzer.exception.OllamaTransientException;
+import io.github.resilience4j.bulkhead.annotation.Bulkhead;
+import io.github.resilience4j.circuitbreaker.annotation.CircuitBreaker;
+import io.github.resilience4j.retry.annotation.Retry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -26,6 +30,12 @@ public class OllamaClient {
            this.restClient = restClient;
       }
 
+      @Retry(name = "ollama")
+      @CircuitBreaker(name ="ollama")
+      @Bulkhead(
+              name = "ollama",
+              type = Bulkhead.Type.SEMAPHORE
+      )
       public String generate(String prompt){
 
           long startTime = System.nanoTime();
@@ -67,13 +77,24 @@ public class OllamaClient {
 
               log.error("Unable to communicate with Ollama", ex);
 
-              throw new OllamaException(
-                      "Ollama connection or timeout failure", ex);
+              throw new OllamaTransientException(
+                      "Ollama connection or timeout failure",
+                      ex
+              );
           }
           catch (RestClientResponseException ex){
 
               log.error("Ollama returned HTTP status {}",
                       ex.getStatusCode());
+
+              if (ex.getStatusCode().is5xxServerError()
+                      || ex.getStatusCode().value() == 429) {
+
+                  throw new OllamaTransientException(
+                          "Temporary Ollama API failure",
+                          ex
+                  );
+              }
 
               throw new OllamaException(
                       "Ollama API request failed", ex);
