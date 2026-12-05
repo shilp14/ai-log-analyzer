@@ -4,10 +4,14 @@ import com.ai.log.analyzer.config.OllamaProperties;
 import com.ai.log.analyzer.exception.OllamaException;
 import com.ai.log.analyzer.exception.OllamaTransientException;
 import com.ai.log.analyzer.metrics.LogAnalyserMetrics;
+import com.ai.log.analyzer.metrics.TracingService;
 import io.github.resilience4j.bulkhead.annotation.Bulkhead;
 import io.github.resilience4j.circuitbreaker.annotation.CircuitBreaker;
 import io.github.resilience4j.retry.annotation.Retry;
 import io.micrometer.core.instrument.Timer;
+import io.opentelemetry.api.trace.Span;
+import io.opentelemetry.api.trace.StatusCode;
+import io.opentelemetry.context.Scope;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -27,11 +31,13 @@ public class OllamaClient {
     private final RestClient restClient;
     private final OllamaProperties ollamaProperties;
     private final LogAnalyserMetrics logAnalyserMetrics;
+    private final TracingService tracingService;
 
-      public OllamaClient(RestClient restClient, OllamaProperties properties, LogAnalyserMetrics logAnalyserMetrics){
+      public OllamaClient(RestClient restClient, OllamaProperties properties, LogAnalyserMetrics logAnalyserMetrics, TracingService tracingService){
            this.ollamaProperties = properties;
            this.restClient = restClient;
            this.logAnalyserMetrics = logAnalyserMetrics;
+           this.tracingService = tracingService;
       }
 
       @Retry(name = "ollama")
@@ -42,7 +48,14 @@ public class OllamaClient {
       )
       public String generate(String prompt){
           Timer.Sample sample = logAnalyserMetrics.startOllamaTimer();
-          try {
+
+          Span span = tracingService.getTracer()
+                  .spanBuilder("ollama.inference")
+                  .startSpan();
+          try(Scope scope = span.makeCurrent()) {
+               span.setAttribute("llm.provider", "ollama");
+              span.setAttribute("llm.model", "ollama3");
+
               Map<String, Object> request = Map.of(
                       "model", ollamaProperties.model(),
                       "stream", false,
@@ -76,6 +89,8 @@ public class OllamaClient {
           }catch (ResourceAccessException ex){
 
               log.error("Unable to communicate with Ollama", ex);
+              span.recordException(ex);
+              span.setStatus(StatusCode.ERROR);
 
               throw new OllamaTransientException(
                       "Ollama connection or timeout failure",
@@ -86,6 +101,8 @@ public class OllamaClient {
 
               log.error("Ollama returned HTTP status {}",
                       ex.getStatusCode());
+              span.recordException(ex);
+              span.setStatus(StatusCode.ERROR);
 
               if (ex.getStatusCode().is5xxServerError()
                       || ex.getStatusCode().value() == 429) {
@@ -102,6 +119,7 @@ public class OllamaClient {
           }
           finally {
                logAnalyserMetrics.stopOllamaTimer(sample);
+               span.end();
           }
 
       }
