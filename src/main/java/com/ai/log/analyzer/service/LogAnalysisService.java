@@ -1,18 +1,23 @@
 package com.ai.log.analyzer.service;
 
 import com.ai.log.analyzer.client.OllamaClient;
+import com.ai.log.analyzer.metrics.LogAnalyserMetrics;
 import org.springframework.stereotype.Service;
 
 @Service
 public class LogAnalysisService {
 
      private final OllamaClient ollamaClient;
+     private final LogAnalyserMetrics analyserMetrics;
 
-     public LogAnalysisService(OllamaClient ollamaClient){
+     public LogAnalysisService(OllamaClient ollamaClient, LogAnalyserMetrics logAnalyserMetrics){
          this.ollamaClient = ollamaClient;
+         this.analyserMetrics = logAnalyserMetrics;
      }
 
     public String analyze(String log) {
+
+         analyserMetrics.incrementActiveRequests();
 
         String prompt = """
                 You are a senior backend engineer analyzing
@@ -33,6 +38,19 @@ public class LogAnalysisService {
                 %s
                 """.formatted(log);
 
-        return ollamaClient.generate(prompt);
+        try {
+
+            String response = ollamaClient.generate(prompt);
+            analyserMetrics.recordSuccess();
+            return response;
+        }
+        catch (RuntimeException runtimeException){
+             analyserMetrics.recordFailure();
+             throw runtimeException;
+        }
+        finally {
+           analyserMetrics.decrementActiveRequests();
+        }
+
     }
 }

@@ -3,9 +3,11 @@ package com.ai.log.analyzer.client;
 import com.ai.log.analyzer.config.OllamaProperties;
 import com.ai.log.analyzer.exception.OllamaException;
 import com.ai.log.analyzer.exception.OllamaTransientException;
+import com.ai.log.analyzer.metrics.LogAnalyserMetrics;
 import io.github.resilience4j.bulkhead.annotation.Bulkhead;
 import io.github.resilience4j.circuitbreaker.annotation.CircuitBreaker;
 import io.github.resilience4j.retry.annotation.Retry;
+import io.micrometer.core.instrument.Timer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -24,10 +26,12 @@ public class OllamaClient {
 
     private final RestClient restClient;
     private final OllamaProperties ollamaProperties;
+    private final LogAnalyserMetrics logAnalyserMetrics;
 
-      public OllamaClient(RestClient restClient, OllamaProperties properties){
+      public OllamaClient(RestClient restClient, OllamaProperties properties, LogAnalyserMetrics logAnalyserMetrics){
            this.ollamaProperties = properties;
            this.restClient = restClient;
+           this.logAnalyserMetrics = logAnalyserMetrics;
       }
 
       @Retry(name = "ollama")
@@ -37,9 +41,7 @@ public class OllamaClient {
               type = Bulkhead.Type.SEMAPHORE
       )
       public String generate(String prompt){
-
-          long startTime = System.nanoTime();
-
+          Timer.Sample sample = logAnalyserMetrics.startOllamaTimer();
           try {
               Map<String, Object> request = Map.of(
                       "model", ollamaProperties.model(),
@@ -68,8 +70,6 @@ public class OllamaClient {
                           "Ollama returned empty generated content");
               }
 
-              log.info("Ollama request completed in {} ms",
-                      (System.nanoTime() - startTime) / 1_000_000);
 
               return content;
 
@@ -99,6 +99,9 @@ public class OllamaClient {
               throw new OllamaException(
                       "Ollama API request failed", ex);
 
+          }
+          finally {
+               logAnalyserMetrics.stopOllamaTimer(sample);
           }
 
       }
